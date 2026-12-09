@@ -124,7 +124,7 @@
     <button id="btnB" class="on">B 版 · 带来源编号</button>
     <button id="btnA">A 版 · 不带来源</button>
   </div>
-  <div class="hint" id="hint">点右边任意一条待办，录音会跳到它的原话位置</div>
+  <div class="hint" id="hint">点待办或左边某句话，只播放那一句，播完自动停</div>
 </div>
 
 <div class="warn" id="warn">
@@ -190,6 +190,7 @@ SEGS.forEach(s => {
     '<span class="sid">' + s.id + '</span>' +
     '<span class="tm">' + s.s.toFixed(1) + '–' + s.e.toFixed(1) + 's</span>' +
     '<span class="tx"><span class="spk ' + cls + '">' + who + '</span>' + s.tx + '</span>';
+  row.addEventListener('click', () => { clearHi(); playSeg(s); });
   segBox.appendChild(row);
 });
 document.getElementById('cntSeg').textContent =
@@ -235,7 +236,7 @@ function renderMinutes(ver){
   document.getElementById('btnB').classList.toggle('on', ver === 'B');
   document.getElementById('btnA').classList.toggle('on', ver === 'A');
   document.getElementById('hint').innerHTML = ver === 'B'
-    ? '点右边任意一条待办，录音会跳到它的原话位置'
+    ? '点待办或左边某句话，只播放那一句，播完自动停'
     : 'A 版没有来源编号，点了不跳转（这是对照实验的设计差别）';
 }
 
@@ -244,14 +245,12 @@ function clearHi(){
   document.querySelectorAll('.item.active').forEach(r => r.classList.remove('active'));
 }
 
-function jump(it, el){
-  clearHi();
-  el.classList.add('active');
-  const sid = it.src[0];
-  const s = MAP[sid];
-  if (!s) return;
+let segStopEnd = null;   // 非 null = 单段播放模式，播到该秒就停
+let jumped = false;      // 标记这次 play 是不是点待办/句子触发的
 
-  const row = document.getElementById('row_' + sid);
+function playSeg(s){
+  document.querySelectorAll('.row.hit').forEach(r => r.classList.remove('hit'));
+  const row = document.getElementById('row_' + s.id);
   if (row){
     row.classList.add('hit');
     // 手动算滚动位置：比 scrollIntoView 更可控，演示时不会出现"没滚过去"
@@ -259,18 +258,34 @@ function jump(it, el){
     segBox.scrollTop = Math.max(0, target);
   }
 
+  segStopEnd = s.e;
+  jumped = true;
   try { player.currentTime = s.s; } catch (e) { /* 音频未就绪时忽略 */ }
   const p = player.play();
   if (p && p.catch) p.catch(() => {});   // 没有音频文件时不要抛红字
 
   nowEl.innerHTML =
-    '正在播放 <span class="qt">' + sid + '</span> · ' + s.s.toFixed(1) + '–' + s.e.toFixed(1) + ' 秒 · ' +
+    '正在播放 <span class="qt">' + s.id + '</span> · ' + s.s.toFixed(1) + '–' + s.e.toFixed(1) + ' 秒 · ' +
     '<b>' + (SMAP[s.sp] || s.sp) + '</b>：' + s.tx;
+}
+
+function jump(it, el){
+  clearHi();
+  el.classList.add('active');
+  const sid = it.src[0];
+  const s = MAP[sid];
+  if (!s) return;
+  playSeg(s);
 }
 
 /* 播放进度高亮：让观众看到声音走到哪一行 */
 player.addEventListener('timeupdate', () => {
   const t = player.currentTime;
+  // 单段播放：播到该段结束就停，不自动往后播
+  if (segStopEnd !== null && t >= segStopEnd){
+    player.pause();
+    segStopEnd = null;
+  }
   let hit = null;
   for (const s of SEGS){ if (t >= s.s && t < s.e){ hit = s; break; } }
   document.querySelectorAll('.row.playing').forEach(r => r.classList.remove('playing'));
@@ -278,6 +293,12 @@ player.addEventListener('timeupdate', () => {
     const r = document.getElementById('row_' + hit.id);
     if (r) r.classList.add('playing');
   }
+});
+
+/* 用户手动点底部播放器播放 → 取消"单段停止"，允许从头听到尾 */
+player.addEventListener('play', () => {
+  if (!jumped) segStopEnd = null;
+  jumped = false;
 });
 
 player.addEventListener('loadedmetadata', () => {
